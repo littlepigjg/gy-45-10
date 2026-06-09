@@ -126,3 +126,18 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
 export function fileToBlob(file: File): Blob {
   return file.slice(0, file.size, file.type);
 }
+
+export function estimateBlobSize(dataUrl: string): number {
+  try {
+    const base64 = dataUrl.split(',')[1];
+    if (!base64) return 0;
+    return Math.round((base64.length * 3) / 4);
+  } catch {
+    return 0;
+  }
+}
+
+export async function getIconBlobSize(id: string): Promise<number> {
+  const blob = await getIconBlob(id);
+  return blob?.size || 0;
+}

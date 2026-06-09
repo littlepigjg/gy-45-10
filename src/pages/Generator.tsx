@@ -19,7 +19,7 @@ import {
 import { useAppStore } from '@/store/useAppStore';
 import { createIconItemsFromFiles, downloadDataUrl, downloadText, cn } from '@/utils';
 import { generateSprite } from '@/services/spriteGenerator';
-import type { SpriteResult, IconItem } from '@/types';
+import type { SpriteResult } from '@/types';
 
 export default function Generator() {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -41,6 +41,7 @@ export default function Generator() {
     addIcons,
     projects,
     addIconsToProject,
+    trackSpriteGeneration,
   } = useAppStore();
 
   const handleFiles = useCallback(async (files: FileList | File[]) => {
@@ -70,13 +71,14 @@ export default function Generator() {
       if (!cancelled) {
         setSpriteResult(result);
         setIsGenerating(false);
+        trackSpriteGeneration(generatorIcons.map((i) => i.id));
       }
     }, 50);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [generatorIcons, spriteConfig]);
+  }, [generatorIcons, spriteConfig, trackSpriteGeneration]);
 
   const removeIcon = (id: string) => {
     setGeneratorIcons(generatorIcons.filter((i) => i.id !== id));

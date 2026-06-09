@@ -11,6 +11,44 @@ export interface IconItem extends IconMeta {
   dataUrl: string;
 }
 
+export interface IconUsageStats {
+  iconId: string;
+  spriteAddCount: number;
+  lastUsedAt: number | null;
+  addedToProjectsAt: Record<string, number>;
+}
+
+export interface IconUsageAggregated extends IconMeta {
+  spriteAddCount: number;
+  lastUsedAt: number | null;
+  projectCount: number;
+  projectNames: string[];
+  sizeBytes: number;
+  daysUnused: number;
+}
+
+export interface UsageOverview {
+  totalIcons: number;
+  totalProjects: number;
+  totalSpriteGenerations: number;
+  totalSizeBytes: number;
+  unusedIconsCount: number;
+  unusedSizeBytes: number;
+  mostUsedIcon: IconUsageAggregated | null;
+  leastUsedIcon: IconUsageAggregated | null;
+}
+
+export interface ProjectUsageStats {
+  projectId: string;
+  projectName: string;
+  iconCount: number;
+  totalSpriteAddCount: number;
+  avgSpriteAddCount: number;
+  lastActivityAt: number;
+}
+
+export type UnusedThreshold = '7d' | '30d' | '90d' | '180d' | 'never';
+
 export interface Project {
   id: string;
   name: string;

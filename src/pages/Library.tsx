@@ -54,6 +54,7 @@ export default function Library() {
     getIconsInProject,
     setGeneratorIcons,
     updateSpriteConfig,
+    trackSpriteGeneration,
   } = useAppStore();
 
   const activeProject = useMemo(
@@ -184,6 +185,7 @@ export default function Library() {
     if (!activeProject || projectIcons.length === 0) return;
     setGeneratorIcons(projectIcons);
     updateSpriteConfig({ classPrefix: activeProject.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') });
+    trackSpriteGeneration(projectIcons.map((i) => i.id));
     navigate('/generator');
   };
 

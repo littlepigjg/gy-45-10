@@ -82,6 +82,7 @@ export async function createIconItemsFromFiles(
 }
 
 export function iconItemToMeta(item: IconItem): IconMeta {
-  const { dataUrl: _, ...meta } = item;
+  const { dataUrl, ...meta } = item;
+  void dataUrl;
   return meta;
 }

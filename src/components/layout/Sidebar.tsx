@@ -1,10 +1,11 @@
 import { NavLink } from 'react-router-dom';
-import { Grid3X3, Scissors, FolderKanban, Sparkles } from 'lucide-react';
+import { Grid3X3, Scissors, FolderKanban, Sparkles, BarChart3 } from 'lucide-react';
 
 const navItems = [
   { to: '/generator', label: '精灵图生成', icon: Grid3X3 },
   { to: '/splitter', label: '精灵图拆分', icon: Scissors },
   { to: '/library', label: '图标库管理', icon: FolderKanban },
+  { to: '/statistics', label: '使用统计', icon: BarChart3 },
 ];
 
 export default function Sidebar() {

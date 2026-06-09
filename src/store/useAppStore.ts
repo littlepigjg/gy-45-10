@@ -1,11 +1,13 @@
 import { create } from 'zustand';
-import type { IconMeta, IconItem, Project, SpriteConfig } from '../types';
+import type { IconMeta, IconItem, Project, SpriteConfig, IconUsageStats } from '../types';
 import { generateId, iconItemToMeta } from '../utils';
 import {
   saveIconDataUrl,
   getIconDataUrl,
   deleteIconBlob,
   deleteIconBulk,
+  estimateBlobSize,
+  getIconBlobSize,
 } from '../utils/db';
 
 const STORAGE_KEY = 'css-sprite-tool-data';
@@ -32,11 +34,13 @@ export function setStoreToastHandlers(handlers: ToastHandlers) {
 interface PersistedData {
   projects: Project[];
   icons: IconMeta[];
+  usageStats: Record<string, IconUsageStats>;
 }
 
 interface AppState {
   projects: Project[];
   icons: IconMeta[];
+  usageStats: Record<string, IconUsageStats>;
   activeProjectId: string | null;
   generatorIcons: IconItem[];
   spriteConfig: SpriteConfig;
@@ -56,6 +60,10 @@ interface AppState {
   addIconsToProject: (projectId: string, iconIds: string[]) => void;
   removeIconFromProject: (projectId: string, iconId: string) => void;
 
+  trackSpriteGeneration: (iconIds: string[]) => void;
+  getUsageStats: (iconId: string) => IconUsageStats;
+  batchRemoveIcons: (ids: string[]) => Promise<void>;
+
   getIconsInProject: (projectId: string) => Promise<{
     items: IconItem[];
     total: number;
@@ -63,6 +71,7 @@ interface AppState {
     failed: number;
   }>;
   getIconItem: (meta: IconMeta) => Promise<IconItem | null>;
+  getIconSize: (iconId: string) => Promise<number>;
 }
 
 function loadFromStorage(): PersistedData {
@@ -73,23 +82,37 @@ function loadFromStorage(): PersistedData {
       return {
         projects: parsed.projects || [],
         icons: parsed.icons || [],
+        usageStats: parsed.usageStats || {},
       };
     }
-  } catch (e) {
+  } catch {
     toastHandlers.showError('读取本地数据失败');
   }
-  return { projects: [], icons: [] };
+  return { projects: [], icons: [], usageStats: {} };
 }
 
-function saveToStorage(projects: Project[], icons: IconMeta[]): boolean {
+function saveToStorage(projects: Project[], icons: IconMeta[], usageStats: Record<string, IconUsageStats>): boolean {
   try {
-    const payload = JSON.stringify({ projects, icons });
+    const payload = JSON.stringify({ projects, icons, usageStats });
     localStorage.setItem(STORAGE_KEY, payload);
     return true;
-  } catch (e) {
+  } catch {
     toastHandlers.showError('本地存储失败，浏览器存储空间可能已满');
     return false;
   }
+}
+
+function ensureUsageStats(
+  existing: Record<string, IconUsageStats>,
+  iconId: string
+): IconUsageStats {
+  if (existing[iconId]) return existing[iconId];
+  return {
+    iconId,
+    spriteAddCount: 0,
+    lastUsedAt: null,
+    addedToProjectsAt: {},
+  };
 }
 
 const initialData = loadFromStorage();
@@ -97,6 +120,7 @@ const initialData = loadFromStorage();
 export const useAppStore = create<AppState>((set, get) => ({
   projects: initialData.projects,
   icons: initialData.icons,
+  usageStats: initialData.usageStats,
   activeProjectId: initialData.projects[0]?.id || null,
   generatorIcons: [],
   spriteConfig: {
@@ -126,8 +150,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set((state) => {
       const newIcons = [...state.icons, ...metas];
-      saveToStorage(state.projects, newIcons);
-      return { icons: newIcons };
+      const newStats = { ...state.usageStats };
+      for (const item of items) {
+        if (!newStats[item.id]) {
+          newStats[item.id] = {
+            iconId: item.id,
+            spriteAddCount: 0,
+            lastUsedAt: null,
+            addedToProjectsAt: {},
+          };
+        }
+      }
+      saveToStorage(state.projects, newIcons, newStats);
+      return { icons: newIcons, usageStats: newStats };
     });
     toastHandlers.showSuccess(`已保存 ${items.length} 个图标`);
   },
@@ -135,7 +170,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeIcon: async (id) => {
     try {
       await deleteIconBlob(id);
-    } catch (e) {
+    } catch {
       toastHandlers.showError('删除图片数据失败');
     }
 
@@ -145,14 +180,41 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...p,
         iconIds: p.iconIds.filter((iid) => iid !== id),
       }));
-      saveToStorage(newProjects, newIcons);
-      return { icons: newIcons, projects: newProjects };
+      const newStats = { ...state.usageStats };
+      delete newStats[id];
+      saveToStorage(newProjects, newIcons, newStats);
+      return { icons: newIcons, projects: newProjects, usageStats: newStats };
     });
+  },
+
+  batchRemoveIcons: async (ids) => {
+    if (ids.length === 0) return;
+    try {
+      await deleteIconBulk(ids);
+    } catch {
+      toastHandlers.showError('批量删除图片数据失败');
+    }
+
+    set((state) => {
+      const idSet = new Set(ids);
+      const newIcons = state.icons.filter((i) => !idSet.has(i.id));
+      const newProjects = state.projects.map((p) => ({
+        ...p,
+        iconIds: p.iconIds.filter((iid) => !idSet.has(iid)),
+      }));
+      const newStats = { ...state.usageStats };
+      ids.forEach((id) => delete newStats[id]);
+      saveToStorage(newProjects, newIcons, newStats);
+      return { icons: newIcons, projects: newProjects, usageStats: newStats };
+    });
+    toastHandlers.showInfo(`已清理 ${ids.length} 个闲置图标`);
   },
 
   clearGeneratorIcons: () => set({ generatorIcons: [] }),
 
-  setGeneratorIcons: (icons) => set({ generatorIcons: icons }),
+  setGeneratorIcons: (icons) => {
+    set({ generatorIcons: icons });
+  },
 
   updateSpriteConfig: (config) =>
     set((state) => ({
@@ -170,7 +232,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
     set((state) => {
       const newProjects = [...state.projects, project];
-      saveToStorage(newProjects, state.icons);
+      saveToStorage(newProjects, state.icons, state.usageStats);
       return { projects: newProjects, activeProjectId: project.id };
     });
     toastHandlers.showSuccess(`项目 "${name}" 已创建`);
@@ -192,17 +254,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (orphanedIds.length > 0) {
       try {
         await deleteIconBulk(orphanedIds);
-      } catch (e) {
+      } catch {
         toastHandlers.showError('清理图片数据失败');
       }
     }
 
     set((s) => {
       const newIcons = s.icons.filter((i) => !orphanedIds.includes(i.id));
-      saveToStorage(newProjects, newIcons);
+      const newStats = { ...s.usageStats };
+      orphanedIds.forEach((oid) => delete newStats[oid]);
+      for (const key of Object.keys(newStats)) {
+        if (newStats[key].addedToProjectsAt[id]) {
+          delete newStats[key].addedToProjectsAt[id];
+        }
+      }
+      saveToStorage(newProjects, newIcons, newStats);
       return {
         projects: newProjects,
         icons: newIcons,
+        usageStats: newStats,
         activeProjectId:
           s.activeProjectId === id ? newProjects[0]?.id || null : s.activeProjectId,
       };
@@ -215,7 +285,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const newProjects = state.projects.map((p) =>
         p.id === id ? { ...p, name, updatedAt: Date.now() } : p
       );
-      saveToStorage(newProjects, state.icons);
+      saveToStorage(newProjects, state.icons, state.usageStats);
       return { projects: newProjects };
     });
   },
@@ -233,8 +303,20 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : p
       );
-      saveToStorage(newProjects, state.icons);
-      return { projects: newProjects };
+      const now = Date.now();
+      const newStats = { ...state.usageStats };
+      for (const iconId of iconIds) {
+        const stat = ensureUsageStats(newStats, iconId);
+        newStats[iconId] = {
+          ...stat,
+          addedToProjectsAt: {
+            ...stat.addedToProjectsAt,
+            [projectId]: stat.addedToProjectsAt[projectId] || now,
+          },
+        };
+      }
+      saveToStorage(newProjects, state.icons, newStats);
+      return { projects: newProjects, usageStats: newStats };
     });
   },
 
@@ -249,9 +331,38 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : p
       );
-      saveToStorage(newProjects, state.icons);
+      saveToStorage(newProjects, state.icons, state.usageStats);
       return { projects: newProjects };
     });
+  },
+
+  trackSpriteGeneration: (iconIds) => {
+    if (iconIds.length === 0) return;
+    const now = Date.now();
+    set((state) => {
+      const newStats = { ...state.usageStats };
+      for (const iconId of iconIds) {
+        const stat = ensureUsageStats(newStats, iconId);
+        newStats[iconId] = {
+          ...stat,
+          spriteAddCount: stat.spriteAddCount + 1,
+          lastUsedAt: now,
+        };
+      }
+      saveToStorage(state.projects, state.icons, newStats);
+      return { usageStats: newStats };
+    });
+  },
+
+  getUsageStats: (iconId) => {
+    return (
+      get().usageStats[iconId] || {
+        iconId,
+        spriteAddCount: 0,
+        lastUsedAt: null,
+        addedToProjectsAt: {},
+      }
+    );
   },
 
   getIconItem: async (meta) => {
@@ -262,9 +373,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         return null;
       }
       return { ...meta, dataUrl };
-    } catch (e) {
+    } catch {
       toastHandlers.showError(`加载图标 "${meta.name}" 失败`);
       return null;
+    }
+  },
+
+  getIconSize: async (iconId) => {
+    try {
+      return await getIconBlobSize(iconId);
+    } catch {
+      return 0;
     }
   },
 
@@ -291,4 +410,4 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
-export { generateId };
+export { generateId, estimateBlobSize };

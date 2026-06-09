@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Upload, Download, Scissors, ScanEye, RotateCcw, Check, FolderPlus, Trash2, Package } from 'lucide-react';
+import { Upload, Scissors, ScanEye, RotateCcw, Check, FolderPlus, Trash2, Package } from 'lucide-react';
 import JSZip from 'jszip';
 import { fileToDataUrl, createIconItemsFromFiles, cn } from '@/utils';
 import { splitSprite, autoDetectGrid } from '@/services/spriteSplitter';
